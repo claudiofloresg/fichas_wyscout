@@ -1103,16 +1103,14 @@ MSG_SIN_MINUTOS = "El jugador no cuenta con los minutos suficientes para un aná
 
 
 def pasa_minutos(R, base, ficha):
-    """¿Lleva radares? Sí si pasa el filtro de la muestra (radares.filtro_minutos: datos tal cual) o si tiene al menos
-    RADAR_MIN_MINUTOS_AJUSTE minutos (default 400: radares.py ajusta sus datos hacia el promedio según sus minutos).
-    Con menos: sin radares y el mensaje de minutos insuficientes. Si no está en la base, pasa (radares.py avisa)."""
+    """¿El jugador pasa el mismo filtro de minutos que la muestra de los radares (radares.filtro_minutos)?
+    Si no se encuentra en la base, se deja pasar (radares.py da su propio aviso)."""
     try:
         liga = base.liga(ficha["liga"])
         fila = base.jugador(liga, ficha["id"], ficha.get("equipo")) if liga else None
-        if fila is None or not R.filtro_minutos(fila.to_frame().T).empty:
+        if fila is None:
             return True
-        m = pd.to_numeric(pd.Series([fila.get("Minutes played")]), errors="coerce").iloc[0]
-        return bool(m >= cfg("RADAR_MIN_MINUTOS_AJUSTE", 400))
+        return not R.filtro_minutos(fila.to_frame().T).empty
     except Exception:
         return True
 
