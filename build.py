@@ -95,6 +95,7 @@ if MODO_TEMPORADA:
         print(f"[AVISO] Temporada {TEMPORADA}: no hay base de datos (TEMPORADAS_BASE de config_auto.py). "
               "Se deja como estaba.")
         sys.exit(0)
+    BASE_ACTUAL = getattr(C, "ARCHIVO_BASE", None)  # "Comparar con" y el promedio de liga: SIEMPRE la temporada actual
     C.ARCHIVO_BASE = _b
     C.COMBINAR_EXCEL = False                     # los Excel por posición son de la temporada actual
     print(f"Temporada: {TEMPORADA}")
@@ -693,9 +694,12 @@ def grupos_lista(filas, base, rep):
             aviso(f"no está en {liga}" + (f" — ¿quisiste decir {' / '.join(cerca)}?" if cerca else ""))
             continue
         comparar = []                          # cualquier jugador de cualquier liga (vacía = liga de referencia)
+        ref_act = getattr(base, "ref_actual", None)    # temporada anterior: se compara con la temporada actual
         for c, lc in ((f["comp1"], f["ligac1"]), (f["comp2"], f["ligac2"])):
             if c:
                 nom, eq = _id_y_equipo(c)
+                if ref_act:
+                    lc = (lc or ref_act) + SUF_ACTUAL
                 comparar.append({"id": nom, "equipo": eq, "liga": lc})
         if not f["comp1"]:
             aviso("falta 'Comparar con 1' (sale sin radar vs Pumas)")
@@ -707,7 +711,8 @@ def grupos_lista(filas, base, rep):
         d["_fila"] = {"id": f["id"], "liga": f["liga"], "posicion": f["posicion"]}   # renglón tal cual en la hoja
         d["_agregado"] = f"{f['fecha'] or '0000'}|{f['renglon']:05d}"   # para ordenar: lo más nuevo arriba (sin fecha: al final)
         d["_ficha"] = {"id": d[C.COL_JUGADOR], "equipo": d.get(C.COL_EQUIPO), "liga": liga, "posicion": posicion,
-                       "comparar": comparar, "liga_ref": ref or cfg("LIGA_REFERENCIA", "Liga MX"),
+                       "comparar": comparar,
+                       "liga_ref": (ref_act + SUF_ACTUAL) if ref_act else (ref or cfg("LIGA_REFERENCIA", "Liga MX")),
                        "equipo_pumas": cfg("EQUIPO_PUMAS", "Pumas"), "clave_lista": clave}
         grupos.setdefault(posicion, []).append(d)
     return {p: pd.DataFrame(v).reset_index(drop=True) for p, v in grupos.items()}
@@ -729,8 +734,8 @@ def _txt(v):
     return "" if es_vacio(v) else re.sub(r"\s+", " ", str(v)).strip()
 
 
-def exportar_opciones(base):
-    """docs/data/opciones.js: lo que necesita el formulario "Nueva ficha" de la página."""
+def _opciones(base):
+    """(ligas, liga de referencia, jugadores de Pumas, {liga: [[jugador, equipo]]}) de una base."""
     ref = liga_referencia(base)
     pumas, jugadores = [], {}
     for liga, df in base.hojas.items():
@@ -743,18 +748,19 @@ def exportar_opciones(base):
             es = d["e"].map(slug).str.contains(slug(cfg("EQUIPO_PUMAS", "Pumas")), regex=False)
             pos = df[C.COL_POSICION_WYSCOUT].map(_txt) if C.COL_POSICION_WYSCOUT in df.columns else pd.Series("", index=df.index)
             pumas = [[p, pos.get(i, "")] for i, p in zip(d[es].index, d[es]["p"])]
-    if MODO_TEMPORADA:
-        # "Comparar con": en una temporada anterior salen primero los de la plantilla ACTUAL de Pumas
-        # (con sus datos de esa temporada, si jugaron en la liga de referencia)
-        try:
-            t = open(os.path.join(BASE, "docs", "data", "opciones.js"), encoding="utf-8").read()
-            actuales = json.loads(t[t.index("{"):t.rindex("}") + 1]).get("pumas") or []
-            if actuales:
-                pumas = actuales
-        except (OSError, ValueError):
-            pass
-    data = {"ligas": list(base.hojas), "ligaRef": ref, "posiciones": [p for _, p in cfg("POSICIONES", [])],
+    return list(base.hojas), ref, pumas, jugadores
+
+
+def exportar_opciones(base, base_comp=None):
+    """docs/data/opciones.js: lo que necesita el formulario "Nueva ficha" de la página.
+    base_comp (temporadas anteriores): las listas de "Comparar con" salen de la temporada actual."""
+    ligas, ref, pumas, jugadores = _opciones(base)
+    data = {"ligas": ligas, "ligaRef": ref, "posiciones": [p for _, p in cfg("POSICIONES", [])],
             "pumas": pumas, "jugadores": jugadores}
+    if base_comp is not None:
+        l2, r2, p2, j2 = _opciones(base_comp)
+        data["comp"] = {"ligas": l2, "ligaRef": r2, "pumas": p2, "jugadores": j2, "temporada": TEMPORADA_ACTUAL}
+        pumas = p2
     with open(OUT_OPCIONES, "w", encoding="utf-8") as f:
         f.write("window.OPCIONES = ")
         json.dump(data, f, ensure_ascii=False, separators=(",", ":"), allow_nan=False)   # JSON válido (sin NaN)
@@ -871,7 +877,12 @@ def main():
         mod_radares = cargar_modulo_radares(rep) if modo == "lista" else None
         print(f"Base de datos: {os.path.basename(arch_base)}")
         base = R.Base(ruta(arch_base))
-        exportar_opciones(base)
+        if MODO_TEMPORADA:
+            base_act = cargar_base_actual(R)
+            exportar_opciones(base, base_act)
+            mezclar_base_actual(base, base_act, R)
+        else:
+            exportar_opciones(base)
     if modo == "lista":
         filas = [f for f in cargar_lista(ruta(arch_lista), rep) if temporada_de(f.get("temporada")) == TEMPORADA]
         print(f"  Temporada {TEMPORADA}: {len(filas)} fichas")
@@ -903,6 +914,27 @@ def main():
         copiar_pagina_femenil()
     if MODO_TEMPORADA:
         copiar_pagina_temporada()
+
+
+SUF_ACTUAL = f" {TEMPORADA_ACTUAL}"      # hojas de la temporada actual dentro de la base de una temporada anterior
+
+
+def cargar_base_actual(R):
+    if not (BASE_ACTUAL and os.path.isfile(ruta(BASE_ACTUAL))):
+        print(f"[ERROR] Temporada {TEMPORADA}: no encuentro la base de la temporada actual ({BASE_ACTUAL}), "
+              "que se usa para 'Comparar con' y el promedio de liga.")
+        sys.exit(1)
+    print(f"Base actual (Comparar con y promedio de liga): {os.path.basename(BASE_ACTUAL)}")
+    return R.Base(ruta(BASE_ACTUAL))
+
+
+def mezclar_base_actual(base, act, R):
+    """Agrega a la base de la temporada anterior las hojas de la actual como "<liga> 26-27". Así el jugador se mide
+    con su temporada (radar individual y tabla) y contra la temporada actual (promedio de liga y Comparar con)."""
+    for k, df in act.hojas.items():
+        base.hojas[k + SUF_ACTUAL] = df
+    base._por_slug = {R._slug(k): k for k in base.hojas}
+    base.ref_actual = liga_referencia(act)
 
 
 def temporada_de(v):
@@ -1071,14 +1103,16 @@ MSG_SIN_MINUTOS = "El jugador no cuenta con los minutos suficientes para un aná
 
 
 def pasa_minutos(R, base, ficha):
-    """¿El jugador pasa el mismo filtro de minutos que la muestra de los radares (radares.filtro_minutos)?
-    Si no se encuentra en la base, se deja pasar (radares.py da su propio aviso)."""
+    """¿Lleva radares? Sí si pasa el filtro de la muestra (radares.filtro_minutos: datos tal cual) o si tiene al menos
+    RADAR_MIN_MINUTOS_AJUSTE minutos (default 400: radares.py ajusta sus datos hacia el promedio según sus minutos).
+    Con menos: sin radares y el mensaje de minutos insuficientes. Si no está en la base, pasa (radares.py avisa)."""
     try:
         liga = base.liga(ficha["liga"])
         fila = base.jugador(liga, ficha["id"], ficha.get("equipo")) if liga else None
-        if fila is None:
+        if fila is None or not R.filtro_minutos(fila.to_frame().T).empty:
             return True
-        return not R.filtro_minutos(fila.to_frame().T).empty
+        m = pd.to_numeric(pd.Series([fila.get("Minutes played")]), errors="coerce").iloc[0]
+        return bool(m >= cfg("RADAR_MIN_MINUTOS_AJUSTE", 400))
     except Exception:
         return True
 

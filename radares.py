@@ -422,8 +422,8 @@ def _ajustar(df, metricas, f):
 
 
 # ============================================================================= encogimiento (Bayes empírico)
-# Jugadores de un radar de COMPARACIÓN que no pasan el filtro de minutos (p. ej. un jugador de Pumas con pocos
-# minutos): cada métrica se "encoge" hacia el promedio de su posición en su liga, según sus minutos:
+# Jugadores que no pasan el filtro de minutos — el de "Comparar con" (p. ej. un jugador de Pumas con pocos minutos)
+# y también el de la ficha si tiene al menos RADAR_MIN_MINUTOS_AJUSTE (400, lo decide build.py): cada métrica se "encoge" hacia el promedio de su posición en su liga, según sus minutos:
 #     valor = (n·x + k·μ) / (n + k)
 #   n = minutos del jugador, x = su dato, μ = promedio de la muestra de su posición (la del filtro de minutos),
 #   k = minutos de "confianza" de ESA métrica = ruido / varianza real entre jugadores (Bayes empírico):
@@ -432,7 +432,7 @@ def _ajustar(df, metricas, f):
 #     - varianza real entre jugadores: varianza observada − ruido promedio (jugadores con ≥ MIN_MINUTOS_ENCOGER)
 #     - k = c / varianza real. Métrica muy "ruidosa" -> k grande (se acerca más al promedio); estable -> k chica.
 #   Con ≥ los minutos del filtro no se toca nada. Métricas que son totales (Clean sheets) no se tocan.
-# La tabla de estadísticas de la ficha NUNCA se toca: solo el dibujo del radar de comparación.
+# La tabla de estadísticas de la ficha NUNCA se toca: solo el dibujo de los radares (con una nota al pie).
 ENCOGER_COMPARADOS = True
 MIN_MINUTOS_ENCOGER = 270
 K_MAX = 3000
@@ -566,6 +566,7 @@ def _leyenda(fig, etiquetas, colores, y=0.925, size=14):
 def radar_individual(base, fila, liga, pos_radar, ruta):
     metricas = METRICAS_POR_POSICION[pos_radar]
     nombres = [NOMBRES_DISPLAY.get(m, m) for m in metricas]
+    fila, nota_aj = encoger(base, fila, liga, pos_radar, metricas)   # pocos minutos -> hacia el promedio
     pob = _con_jugador(base.poblacion(liga, pos_radar), fila)
     valores = []
     for m in metricas:
@@ -588,7 +589,10 @@ def radar_individual(base, fila, liga, pos_radar, ruta):
     fig.text(0.515, 0.975, f"{fila['Player']} - {fila['Team']}", size=16, ha="center", color="#000000")
     fig.text(0.515, 0.953, f"{liga} | Percentil por Posición ({pos_radar})", size=13, ha="center", color="#000000")
     _leyenda(fig, LEYENDAS.get(pos_radar, LEYENDAS["_default"]), ("#1a78cf", "#ff9300", "#d70232"))
-    fig.text(0.99, 0.02, f"NOTA: Percentiles calculados por posición\n{CREDITO}", size=9, ha="right", color="#000000")
+    pie = f"NOTA: Percentiles calculados por posición\n{CREDITO}"
+    if nota_aj:
+        pie = nota_aj + "\n" + pie
+    fig.text(0.99, 0.02, pie, size=9, ha="right", color="#000000")
     _guardar(fig, ruta)
 
 
@@ -596,6 +600,7 @@ def radar_vs_referencia(base, fila, liga, liga_ref, pos_radar, ruta):
     metricas = METRICAS_POR_POSICION[pos_radar]
     nombres = [NOMBRES_DISPLAY.get(m, m) for m in metricas]
     ref = _ajustar(base.poblacion(liga_ref, pos_radar), metricas, factor_liga(liga_ref))
+    fila, nota_aj = encoger(base, fila, liga, pos_radar, metricas)   # pocos minutos -> hacia el promedio de SU liga
     fila = _ajustar(fila.to_frame().T, metricas, factor_liga(liga)).iloc[0]
     valores = []
     for m in metricas:
@@ -606,6 +611,8 @@ def radar_vs_referencia(base, fila, liga, liga_ref, pos_radar, ruta):
     nota = f"Muestra de referencia: >{MIN_MINUTOS_TOTALES} min totales y >{MIN_MINUTOS_PROMEDIO} min/partido"
     if _nota_ajuste(liga, liga_ref):
         nota = _nota_ajuste(liga, liga_ref) + "\n" + nota
+    if nota_aj:
+        nota = nota_aj + "\n" + nota
     fig = _pizza_comparativa(nombres, valores, [50] * len(metricas),
                              f"<{fila['Player']}> vs <Promedio {liga_ref}>",
                              f"{liga} vs Distribución {liga_ref} | {pos_radar}", nota=nota)

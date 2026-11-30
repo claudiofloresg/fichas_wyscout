@@ -20,7 +20,11 @@ jobs:
     env:
       TZ: America/Mexico_City
     steps:
+      # ref: main = lo ÚLTIMO de main al empezar (no el commit de cuando se pidió): si esta corrida esperó en la
+      # fila a que terminara otra, parte de lo que esa otra ya publicó y no choca con ella al subir.
       - uses: actions/checkout@v4
+        with:
+          ref: main
 
       - uses: actions/setup-python@v5
         with:
@@ -88,5 +92,12 @@ jobs:
             exit 0
           fi
           git commit -m "Actualización automática desde Drive $(date '+%d/%m/%Y %H:%M')"
-          git pull --rebase -X theirs
-          git push
+          # si alguien subió algo mientras tanto (actualizar.bat), se junta y se reintenta (hasta 3 veces)
+          for i in 1 2 3; do
+            if git pull --rebase -X theirs && git push; then exit 0; fi
+            git rebase --abort 2>/dev/null || true
+            echo "No se pudo subir (intento $i); reintento en 10 s…"
+            sleep 10
+          done
+          echo "::error::No se pudo subir la actualización después de 3 intentos."
+          exit 1

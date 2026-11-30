@@ -125,38 +125,43 @@
     .replace(/[^\x00-\x7f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim()).join('|');
 
   const opt = (v, t) => el('option', { value: v }, t ?? v);
+  // "Comparar con": en una temporada anterior es SIEMPRE contra la temporada actual (plantilla actual de Pumas y
+  // ligas actuales): OP.comp trae esas listas. En la temporada actual OP.comp no existe y se usa OP.
+  const CP = () => (OP && OP.comp) || OP;
 
   function llenarSelects() {
     selLiga.replaceChildren(opt('', '— elige —'), ...OP.ligas.filter((l) => l !== OP.ligaRef).map((l) => opt(l)),
       ...(OP.ligaRef ? [opt(OP.ligaRef)] : []));
     selPosN.replaceChildren(opt('', '— elige —'), ...OP.posiciones.map((p) => opt(p)));
+    const C = CP();
     [selLC1, selLC2].forEach((sel) => {
-      sel.replaceChildren(...(OP.ligaRef ? [opt(OP.ligaRef)] : []), ...OP.ligas.filter((l) => l !== OP.ligaRef).map((l) => opt(l)));
-      sel.value = OP.ligaRef || OP.ligas[0];
+      sel.replaceChildren(...(C.ligaRef ? [opt(C.ligaRef)] : []), ...C.ligas.filter((l) => l !== C.ligaRef).map((l) => opt(l)));
+      sel.value = C.ligaRef || C.ligas[0];
     });
     llenarComp(1); llenarComp(2);
   }
 
   // "Comparar con": cualquier jugador de la liga elegida. En la liga de referencia salen primero los de Pumas.
   function llenarComp(i) {
+    const C = CP();
     const liga = (i === 1 ? selLC1 : selLC2).value;
-    const js = OP.jugadores[liga] || [];
+    const js = C.jugadores[liga] || [];
     const veces = {};
     js.forEach(([n]) => { veces[n] = (veces[n] || 0) + 1; });
     const valor = ([n, e]) => (veces[n] > 1 ? `${n} (${e})` : n);
     let lista = js;
-    if (liga === OP.ligaRef && OP.pumas.length) {
-      const esPumas = new Set(OP.pumas.map(([n]) => n));
+    if (liga === C.ligaRef && C.pumas.length) {
+      const esPumas = new Set(C.pumas.map(([n]) => n));
       lista = [...js.filter(([n]) => esPumas.has(n)), ...js.filter(([n]) => !esPumas.has(n))];
     }
-    const pos = Object.fromEntries(OP.pumas.map(([n, p]) => [n, p]));
+    const pos = Object.fromEntries(C.pumas.map(([n, p]) => [n, p]));
     idsComp[i] = new Set(lista.map(valor));
     $(i === 1 ? 'nIdsC1' : 'nIdsC2').replaceChildren(...lista.map((j) => opt(valor(j),
-      liga === OP.ligaRef && pos[j[0]] !== undefined ? `${j[1]} · ${pos[j[0]] || ''}` : j[1])));
+      liga === C.ligaRef && pos[j[0]] !== undefined ? `${j[1]} · ${pos[j[0]] || ''}` : j[1])));
   }
   selLC1.addEventListener('change', () => { txtC1.value = ''; llenarComp(1); });
   selLC2.addEventListener('change', () => { txtC2.value = ''; llenarComp(2); });
-  const textoComp = (c, l) => (c ? c + (l && l !== OP.ligaRef ? ` (${l})` : '') : '');
+  const textoComp = (c, l) => (c ? c + (l && l !== CP().ligaRef ? ` (${l})` : '') : '');
 
   function llenarIds() {
     const js = (OP.jugadores[selLiga.value] || []);
@@ -207,8 +212,8 @@
     editando = { id: f.id, liga: f.liga, posicion: f.posicion };
     selLiga.value = f.liga; llenarIds();
     txtId.value = f.id; selPosN.value = f.posicion; txtNom.value = f.nombre || '';
-    selLC1.value = f.ligac1 || OP.ligaRef; llenarComp(1); txtC1.value = f.comp1 || '';
-    selLC2.value = f.ligac2 || OP.ligaRef; llenarComp(2); txtC2.value = f.comp2 || '';
+    selLC1.value = f.ligac1 || CP().ligaRef; llenarComp(1); txtC1.value = f.comp1 || '';
+    selLC2.value = f.ligac2 || CP().ligaRef; llenarComp(2); txtC2.value = f.comp2 || '';
     msg.textContent = `Editando ${f.id}: corrige lo que sea (ID, liga, posición, nombre…) y da “Guardar cambios”.`;
     btnAgregar.textContent = '✔ Guardar cambios';
     btnCancelarEd.style.display = '';
@@ -221,7 +226,7 @@
     btnAgregar.textContent = '＋ Agregar a la lista';
     btnCancelarEd.style.display = 'none';
     txtId.value = ''; txtNom.value = ''; txtC2.value = '';
-    if (OP && selLC2.value !== OP.ligaRef) { selLC2.value = OP.ligaRef; llenarComp(2); }
+    if (OP && selLC2.value !== CP().ligaRef) { selLC2.value = CP().ligaRef; llenarComp(2); }
     pintarFilas();
   }
   btnCancelarEd.addEventListener('click', () => { salirEdicion(); msg.textContent = ''; });
@@ -237,14 +242,15 @@
     if (!(await conPin())) return;
     try { await cargarOpciones(); } catch (e) { alert(e.message); return; }
     // si la base cambió desde la última vez, se rehacen las listas (conservando lo que ya estaba elegido)
-    const v = JSON.stringify([OP.ligas, Object.values(OP.jugadores).reduce((a, l) => a + l.length, 0), OP.pumas.length]);
+    const v = JSON.stringify([OP.ligas, Object.values(OP.jugadores).reduce((a, l) => a + l.length, 0), OP.pumas.length,
+      OP.comp ? Object.values(OP.comp.jugadores).reduce((a, l) => a + l.length, 0) : 0]);
     if (v !== opVersion) {
       const antes = { liga: selLiga.value, pos: selPosN.value, lc1: selLC1.value, lc2: selLC2.value };
       llenarSelects();
       if (antes.liga && OP.ligas.includes(antes.liga)) { selLiga.value = antes.liga; llenarIds(); }
       if (antes.pos) selPosN.value = antes.pos;
-      if (antes.lc1 && OP.ligas.includes(antes.lc1)) { selLC1.value = antes.lc1; llenarComp(1); }
-      if (antes.lc2 && OP.ligas.includes(antes.lc2)) { selLC2.value = antes.lc2; llenarComp(2); }
+      if (antes.lc1 && CP().ligas.includes(antes.lc1)) { selLC1.value = antes.lc1; llenarComp(1); }
+      if (antes.lc2 && CP().ligas.includes(antes.lc2)) { selLC2.value = antes.lc2; llenarComp(2); }
       opVersion = v;
     }
     dlg.showModal();
