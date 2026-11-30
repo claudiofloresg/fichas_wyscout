@@ -77,7 +77,7 @@ LEYENDAS = {
 SIN_AJUSTE = ("%", "against", "conceded", "prevented", "clean sheets")
 
 MIN_MINUTOS_TOTALES = 1000
-MIN_MINUTOS_PROMEDIO = 50
+MIN_MINUTOS_PROMEDIO = 45
 DPI = 200
 
 # Posición de la ficha -> posición del catálogo de radares (las que no estén aquí se usan igual)
