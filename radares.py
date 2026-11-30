@@ -65,7 +65,7 @@ FACTOR_LIGA = {
     "Primera División - Uruguay": 0.9, "Primera División - Peru": 0.9, "Serie B - Italia": 0.9,
     "Pro league - Arabia Saudi": 0.9, "Premiership - Escocia": 0.9, "Ligue 2 - France": 0.9,
     "Ligat haAl - Israel": 0.9, "Premyer Liqa - Azerbaiyán": 0.9, "First League - Bulgaria": 0.9,
-    "Serie B - Brasil": 0.9,
+    "Serie B - Brasil": 0.9, "J1 League - Japón":0.9,
 }
 
 # Leyenda del radar individual (azul, amarillo, rojo) por posición. Las que no estén aquí usan "_default".
