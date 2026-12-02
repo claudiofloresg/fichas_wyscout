@@ -1103,6 +1103,15 @@ def copiar_pagina_pumas():
 MSG_SIN_MINUTOS = "El jugador no cuenta con los minutos suficientes para un análisis estadístico"
 
 
+# País de las hojas que no lo traen en el nombre ("Liga MX" en vez de "Serie A - Brasil"). Se puede ampliar
+# con PAIS_LIGA en config.py: {"Nombre de la hoja": "País"}.
+PAIS_LIGA = {slug(k): v for k, v in {
+    "Liga MX": "México", "Liga MX U21": "México", "Liga de Expansión": "México", "Liga MX Femenil": "México",
+    "MLS": "Estados Unidos",
+    **(getattr(C, "PAIS_LIGA", None) or {}),
+}.items()}
+
+
 def pasa_minutos(R, base, ficha):
     """¿El jugador pasa el mismo filtro de minutos que la muestra de los radares (radares.filtro_minutos)?
     Si no se encuentra en la base, se deja pasar (radares.py da su propio aviso)."""
@@ -1255,9 +1264,12 @@ def armar(rep, modo, grupos, base, mod_radares):
             eq_t = (None if col_eq_t not in df.columns or es_vacio(df.at[i, col_eq_t])
                     else str(df.at[i, col_eq_t]).strip()) or equipo
             liga_j = df.at[i, "_liga"] if "_liga" in df.columns and not es_vacio(df.at[i, "_liga"]) else None
-            liga_n = str(liga_j).split(" - ")[0].strip() if liga_j else ""     # "Serie A - Brasil" -> "Serie A"
-            liga_t = (liga_n if re.search(r"\d{2}-\d{2}$", liga_n) else f"{liga_n} {TEMPORADA}") if liga_n else TEMPORADA
-            linea = " · ".join(x for x in (eq_t, liga_t) if x)
+            # 2o renglón "Liga · País · Temporada": hoja "Serie A - Brasil" -> "Serie A · Brasil · 25-26"
+            # (liga antes del " - ", país después; si la hoja no trae país se usa PAIS_LIGA: "Liga MX · México · 26-27")
+            liga_n, _, pais_l = (str(liga_j) if liga_j else "").partition(" - ")
+            liga_n = re.sub(r"\s\d{2}-\d{2}$", "", liga_n.strip())           # "Liga MX U21 25-26" -> "Liga MX U21"
+            pais_l = pais_l.strip() or PAIS_LIGA.get(slug(liga_n), "")
+            linea_liga = " · ".join(x for x in (liga_n, pais_l, TEMPORADA) if x)
             pos["jugadores"].append({
                 "id": jid,
                 "liga": df.at[i, "_liga"] if "_liga" in df.columns else None,
@@ -1265,7 +1277,7 @@ def armar(rep, modo, grupos, base, mod_radares):
                 "nombreExcel": nom_x,
                 "equipo": equipo,
                 "equipoTemp": eq_t,
-                "lineaEquipo": linea,
+                "lineaLiga": linea_liga,
                 "subtitulo": f"Temporada {TEMPORADA}" if MODO_TEMPORADA else None,   # portada: solo temporadas anteriores
                 "posicion": posicion,
                 "posWyscout": None if C.COL_POSICION_WYSCOUT not in df.columns or es_vacio(df.at[i, C.COL_POSICION_WYSCOUT])

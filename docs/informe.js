@@ -211,7 +211,8 @@ const Informe = (() => {
     while (size > 9 && g.ancho(nombre, f.bold, size) > secW) size -= 0.25;
     // debajo: foto a la izquierda; equipo + datos a la derecha (centrados entre sí)
     const nDatos = (jug.datos || []).length;
-    const altoDatos = Dt.tamEquipo * 0.75 + Dt.tamEquipo * 0.45 + 8 + Math.max(0, nDatos - 1) * Dt.renglon + 2;
+    const altoLiga = jug.lineaLiga ? Dt.tamEtiqueta + 6 : 0;          // renglón "Liga · País · Temporada"
+    const altoDatos = Dt.tamEquipo * 0.75 + Dt.tamEquipo * 0.45 + 8 + altoLiga + Math.max(0, nDatos - 1) * Dt.renglon + 2;
     const altoVideo = (jug.video && D.video.lugar === 'foto') ? D.video.debajoFoto + 10 : 0;
     const altoCuerpo = Math.max(altoDatos, F.h + altoVideo);
     const altoTotal = size * 0.75 + Dt.sepNombre + altoCuerpo;
@@ -221,8 +222,12 @@ const Informe = (() => {
 
     // equipo + datos generales
     let y = yCuerpo + (altoCuerpo - altoDatos) / 2 + Dt.tamEquipo * 0.75;
-    t(jug.lineaEquipo || jug.equipo || '', Dt.x, y, { font: f.bold, size: Dt.tamEquipo, color: C.gold, maxW: Dt.w });   // Equipo · Liga temporada
+    t(jug.equipoTemp || jug.equipo || '', Dt.x, y, { font: f.bold, size: Dt.tamEquipo, color: C.gold, maxW: Dt.w });   // equipo de esa temporada
     y += Dt.tamEquipo * 0.45 + 8;
+    if (jug.lineaLiga) {                                                // Liga · País · Temporada
+      t(jug.lineaLiga, Dt.x, y, { font: f.bold, size: Dt.tamEtiqueta + 0.5, color: C.navy, maxW: Dt.w });
+      y += altoLiga;
+    }
     y += Dt.tamEtiqueta * 0.75 + 4;
     (jug.datos || []).forEach(([lab, val]) => {
       t(lab, Dt.x, y, { size: Dt.tamEtiqueta, color: C.soft });
