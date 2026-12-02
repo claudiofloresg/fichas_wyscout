@@ -221,7 +221,7 @@ const Informe = (() => {
 
     // equipo + datos generales
     let y = yCuerpo + (altoCuerpo - altoDatos) / 2 + Dt.tamEquipo * 0.75;
-    t(jug.equipo || '', Dt.x, y, { font: f.bold, size: Dt.tamEquipo, color: C.gold, maxW: Dt.w });
+    t(jug.lineaEquipo || jug.equipo || '', Dt.x, y, { font: f.bold, size: Dt.tamEquipo, color: C.gold, maxW: Dt.w });   // Equipo · Liga temporada
     y += Dt.tamEquipo * 0.45 + 8;
     y += Dt.tamEtiqueta * 0.75 + 4;
     (jug.datos || []).forEach(([lab, val]) => {
