@@ -51,7 +51,7 @@ def disponible():
     return None
 
 
-VERSION = "radares-4"          # súbelo si cambias cálculos o estilo: fuerza a regenerar todos
+VERSION = "radares-5"          # súbelo si cambias cálculos o estilo: fuerza a regenerar todos
 
 CREDITO = 'Elaborado por Inteligencia Deportiva "Pumas"'
 # Factor de nivel de liga (solo radares contra Liga MX). La clave se busca dentro del nombre de la hoja
@@ -496,6 +496,27 @@ def encoger(base, fila, liga, pos_radar, metricas):
     return fila, nota
 
 
+# Temporada en los títulos (solo temporadas ANTERIORES; build.py la pone con --temporada): "LPF - Argentina 25-26".
+# Las hojas de la temporada actual ya traen la suya en el nombre ("Liga MX 26-27").
+TEMPORADA_ETIQUETA = None
+
+
+def _lbl(liga):
+    liga = str(liga)
+    if TEMPORADA_ETIQUETA and not re.search(r"\d{2}-\d{2}$", liga):
+        return f"{liga} {TEMPORADA_ETIQUETA}"
+    return liga
+
+
+def _equipo(fila):
+    """Equipo de la temporada ("Team within selected timeframe"); si viene vacío, "Team"."""
+    for c in ("Team within selected timeframe", "Team"):
+        v = fila.get(c) if hasattr(fila, "get") else None
+        if v is not None and not (isinstance(v, float) and np.isnan(v)) and str(v).strip() not in ("", "nan"):
+            return str(v).strip()
+    return ""
+
+
 def _nota_ajuste(*ligas):
     if len({factor_liga(l) for l in ligas}) <= 1:      # mismo factor en ambas (p. ej. U21 vs U21): no cambia nada
         return None
@@ -585,8 +606,8 @@ def radar_individual(base, fila, liga, pos_radar, ruta):
         kwargs_values=dict(color="#000000", fontsize=11, fontweight="bold", zorder=3,
                            bbox=dict(edgecolor="#000000", facecolor="cornflowerblue", boxstyle="round,pad=0.2", lw=1)),
     )
-    fig.text(0.515, 0.975, f"{fila['Player']} - {fila['Team']}", size=16, ha="center", color="#000000")
-    fig.text(0.515, 0.953, f"{liga} | Percentil por Posición ({pos_radar})", size=13, ha="center", color="#000000")
+    fig.text(0.515, 0.975, f"{fila['Player']} - {_equipo(fila)}", size=16, ha="center", color="#000000")
+    fig.text(0.515, 0.953, f"{_lbl(liga)} | Percentil por Posición ({pos_radar})", size=13, ha="center", color="#000000")
     _leyenda(fig, LEYENDAS.get(pos_radar, LEYENDAS["_default"]), ("#1a78cf", "#ff9300", "#d70232"))
     fig.text(0.99, 0.02, f"NOTA: Percentiles calculados por posición\n{CREDITO}", size=9, ha="right", color="#000000")
     _guardar(fig, ruta)
@@ -607,8 +628,8 @@ def radar_vs_referencia(base, fila, liga, liga_ref, pos_radar, ruta):
     if _nota_ajuste(liga, liga_ref):
         nota = _nota_ajuste(liga, liga_ref) + "\n" + nota
     fig = _pizza_comparativa(nombres, valores, [50] * len(metricas),
-                             f"<{fila['Player']}> vs <Promedio {liga_ref}>",
-                             f"{liga} vs Distribución {liga_ref} | {pos_radar}", nota=nota)
+                             f"<{fila['Player']}> vs <Promedio {_lbl(liga_ref)}>",
+                             f"{_lbl(liga)} vs Distribución {_lbl(liga_ref)} | {pos_radar}", nota=nota)
     _guardar(fig, ruta)
 
 
@@ -637,7 +658,7 @@ def radar_comparativo(base, fila1, liga1, fila2, liga2, pos_radar, ruta):
 
     fig = _pizza_comparativa(nombres, escala(fila1), escala(fila2),
                              f"<{fila1['Player']}> vs <{fila2['Player']}>",
-                             f"{liga1} vs {liga2} | {pos_radar}",
+                             f"{_lbl(liga1)} vs {_lbl(liga2)} | {pos_radar}",
                              nota="\n".join(x for x in (n1, n2, _nota_ajuste(liga1, liga2)) if x) or None)
     _guardar(fig, ruta)
 

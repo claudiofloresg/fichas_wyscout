@@ -838,6 +838,7 @@ def cargar_modulo_radares(rep):
                             "Instala con: pip install mplsoccer highlight_text")
         return None
     radares.configurar(cfg)
+    radares.TEMPORADA_ETIQUETA = TEMPORADA if MODO_TEMPORADA else None   # "LPF - Argentina 25-26" en los títulos
     return radares
 
 
@@ -1140,6 +1141,7 @@ def armar(rep, modo, grupos, base, mod_radares):
         if posicion not in cfg("ESTADISTICAS", {}):
             print(f"  [aviso] '{posicion}' no tiene catálogo en ESTADISTICAS; su cuadro sale vacío")
         col_eq = C.COL_EQUIPO if C.COL_EQUIPO in df.columns else df.columns[1]
+        col_eq_t = cfg("COL_EQUIPO_TEMPORADA", "Team within selected timeframe")   # equipo donde jugó esa temporada
         faltan = set()
         print(f"\n== {posicion}  ({origen}) — {len(df)} jugadores")
 
@@ -1248,12 +1250,23 @@ def armar(rep, modo, grupos, base, mod_radares):
                 datos.append([etiqueta, fmt_dato(v, formato, posicion, rep)])
 
             minutos = to_number(df.at[i, C.COL_MINUTOS]) if C.COL_MINUTOS in df.columns else np.nan
+            # Lo que se MUESTRA: el equipo de la temporada (si viene vacío, Team) · liga temporada.
+            # "equipo" (Team) se queda igual: con ese se identifica al jugador (fotos, eliminar, Excel…).
+            eq_t = (None if col_eq_t not in df.columns or es_vacio(df.at[i, col_eq_t])
+                    else str(df.at[i, col_eq_t]).strip()) or equipo
+            liga_j = df.at[i, "_liga"] if "_liga" in df.columns and not es_vacio(df.at[i, "_liga"]) else None
+            liga_n = str(liga_j).split(" - ")[0].strip() if liga_j else ""     # "Serie A - Brasil" -> "Serie A"
+            liga_t = (liga_n if re.search(r"\d{2}-\d{2}$", liga_n) else f"{liga_n} {TEMPORADA}") if liga_n else TEMPORADA
+            linea = " · ".join(x for x in (eq_t, liga_t) if x)
             pos["jugadores"].append({
                 "id": jid,
                 "liga": df.at[i, "_liga"] if "_liga" in df.columns else None,
                 "nombre": completo or nom_x,
                 "nombreExcel": nom_x,
                 "equipo": equipo,
+                "equipoTemp": eq_t,
+                "lineaEquipo": linea,
+                "subtitulo": f"Temporada {TEMPORADA}" if MODO_TEMPORADA else None,   # portada: solo temporadas anteriores
                 "posicion": posicion,
                 "posWyscout": None if C.COL_POSICION_WYSCOUT not in df.columns or es_vacio(df.at[i, C.COL_POSICION_WYSCOUT])
                 else str(df.at[i, C.COL_POSICION_WYSCOUT]).strip(),

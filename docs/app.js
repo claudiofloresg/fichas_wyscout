@@ -136,7 +136,7 @@
 
   function filtrados() {
     const q = norm(txt.value.trim());
-    return pos.jugadores.filter((j) => !q || norm(j.nombre).includes(q) || norm(j.nombreExcel).includes(q) || norm(j.equipo).includes(q));
+    return pos.jugadores.filter((j) => !q || norm(j.nombre).includes(q) || norm(j.nombreExcel).includes(q) || norm(j.equipo).includes(q) || norm(j.equipoTemp).includes(q));
   }
 
   function pintarLista() {
@@ -149,7 +149,7 @@
       if (actual && actual.id === j.id) li.classList.add('sel');
       li.innerHTML = `<span class="n"></span><span class="e"></span>`;
       li.querySelector('.n').textContent = j.nombrePortada || j.nombre;   // nombre corto (el de la portada)
-      li.querySelector('.e').textContent = j.equipo || '';
+      li.querySelector('.e').textContent = j.equipoTemp || j.equipo || '';   // equipo de esa temporada
       li.addEventListener('click', () => seleccionar(j));
       li.addEventListener('pointerenter', () => Informe.precargar(j), { once: true });
       li.addEventListener('touchstart', () => Informe.precargar(j), { once: true, passive: true });
