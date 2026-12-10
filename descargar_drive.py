@@ -98,15 +98,16 @@ def buscar_archivo(raiz, contiene, solo_raiz=False):
 def bajar_archivo(srv, fid, carpeta):
     """Baja un archivo suelto por ID (la base de datos). Google Sheet -> .xlsx."""
     os.makedirs(carpeta, exist_ok=True)
-    f = srv.files().get(fileId=fid, fields="name, mimeType", supportsAllDrives=True).execute()
+    f = srv.files().get(fileId=fid, fields="name, mimeType, modifiedTime", supportsAllDrives=True).execute()
     destino = os.path.join(carpeta, nombre_seguro(f["name"]))
     if f["mimeType"] == SHEET:
         destino += "" if destino.lower().endswith(".xlsx") else ".xlsx"
-        bajar(srv.files().export_media(fileId=fid, mimeType=XLSX), destino)
+        bajar_si_cambio(lambda: srv.files().export_media(fileId=fid, mimeType=XLSX), fid, f.get("modifiedTime"), destino)
     else:
         if not os.path.splitext(destino)[1]:
             destino += EXTENSIONES.get(f["mimeType"], ".xlsx")
-        bajar(srv.files().get_media(fileId=fid, supportsAllDrives=True), destino)
+        bajar_si_cambio(lambda: srv.files().get_media(fileId=fid, supportsAllDrives=True), fid, f.get("modifiedTime"),
+                        destino)
     return destino
 
 
@@ -129,6 +130,65 @@ def listar(srv, folder_id):
             return items
 
 
+# ---- solo se baja lo que cambió en Drive desde la vez pasada
+# datos_drive/.drive_cache.json guarda, por archivo local, el ID de Drive y su fecha de modificación. En GitHub, la
+# carpeta datos_drive se guarda entre corridas (actions/cache); en tu compu se queda en la carpeta.
+CACHE_DRIVE = os.path.join(DESTINO, ".drive_cache.json")
+_CACHE = None
+_VISTOS = set()
+_CUENTA = {"bajados": 0, "reusados": 0}
+
+
+def _clave(destino):
+    return os.path.normpath(destino).replace(os.sep, "/")
+
+
+def _cache():
+    global _CACHE
+    if _CACHE is None:
+        try:
+            _CACHE = json.load(open(CACHE_DRIVE, encoding="utf-8"))
+        except (OSError, ValueError):
+            _CACHE = {}
+    return _CACHE
+
+
+def bajar_si_cambio(pedir, fid, modificado, destino):
+    """pedir() -> la petición de descarga. Baja solo si el archivo es otro o cambió en Drive. True si bajó."""
+    k = _clave(destino)
+    _VISTOS.add(k)
+    c = _cache().get(k)
+    if modificado and c and c.get("id") == fid and c.get("mod") == modificado and os.path.isfile(destino):
+        _CUENTA["reusados"] += 1
+        return False
+    os.makedirs(os.path.dirname(destino) or ".", exist_ok=True)
+    bajar(pedir(), destino)
+    _cache()[k] = {"id": fid, "mod": modificado}
+    _CUENTA["bajados"] += 1
+    return True
+
+
+def limpiar_y_guardar(raices):
+    """Borra lo que ya no está en Drive (dentro de raices) y guarda la caché."""
+    borrados = 0
+    for raiz in raices:
+        for d, _, archivos in os.walk(raiz):
+            for a in archivos:
+                p = os.path.join(d, a)
+                k = _clave(p)
+                if k != _clave(CACHE_DRIVE) and k not in _VISTOS:
+                    os.remove(p)
+                    _cache().pop(k, None)
+                    borrados += 1
+    for k in [k for k in _cache() if k not in _VISTOS]:
+        _cache().pop(k, None)
+    os.makedirs(os.path.dirname(CACHE_DRIVE), exist_ok=True)
+    with open(CACHE_DRIVE, "w", encoding="utf-8") as f:
+        json.dump(_cache(), f, indent=0, sort_keys=True)
+    print(f"\nDrive: {_CUENTA['bajados']} archivos bajados, {_CUENTA['reusados']} sin cambios (no se bajaron), "
+          f"{borrados} borrados (ya no están en Drive)")
+
+
 def bajar(req, ruta):
     buf = io.FileIO(ruta, "wb")
     dl = MediaIoBaseDownload(buf, req, chunksize=8 * 1024 * 1024)
@@ -142,9 +202,15 @@ def descargar(srv, folder_id, ruta, cuenta, nivel=0):
     os.makedirs(ruta, exist_ok=True)
     for f in listar(srv, folder_id):
         fid, mime, nombre = f["id"], f["mimeType"], nombre_seguro(f["name"])
+        mod = f.get("modifiedTime")
         if mime == SHORTCUT:                        # acceso directo: se sigue al destino
             det = f.get("shortcutDetails") or {}
             fid, mime = det.get("targetId", fid), det.get("targetMimeType", mime)
+            if mime != FOLDER:                      # la fecha que cuenta es la del archivo, no la del acceso directo
+                try:
+                    mod = srv.files().get(fileId=fid, fields="modifiedTime", supportsAllDrives=True).execute().get("modifiedTime")
+                except Exception:                   # noqa: BLE001
+                    mod = None                      # sin fecha: se baja siempre
         destino = os.path.join(ruta, nombre)
         try:
             if mime == FOLDER:
@@ -152,7 +218,7 @@ def descargar(srv, folder_id, ruta, cuenta, nivel=0):
             elif mime == SHEET:                     # Google Sheet -> .xlsx
                 if not destino.lower().endswith(".xlsx"):
                     destino += ".xlsx"
-                bajar(srv.files().export_media(fileId=fid, mimeType=XLSX), destino)
+                bajar_si_cambio(lambda fid=fid: srv.files().export_media(fileId=fid, mimeType=XLSX), fid, mod, destino)
                 cuenta["archivos"] += 1
             elif mime.startswith("application/vnd.google-apps."):
                 print(f"  [aviso] se omite '{f['name']}' ({mime.split('.')[-1]}): no es un archivo descargable")
@@ -160,7 +226,7 @@ def descargar(srv, folder_id, ruta, cuenta, nivel=0):
                 ext = EXTENSIONES.get(mime)
                 if ext and not os.path.splitext(destino)[1]:
                     destino += ext
-                bajar(srv.files().get_media(fileId=fid, supportsAllDrives=True), destino)
+                bajar_si_cambio(lambda fid=fid: srv.files().get_media(fileId=fid, supportsAllDrives=True), fid, mod, destino)
                 cuenta["archivos"] += 1
         except Exception as e:                      # un archivo malo no tumba todo
             print(f"  [aviso] no se pudo bajar '{f['name']}': {e}")
@@ -270,7 +336,7 @@ def bajar_rama(srv, nombre, folder_id, destino, base_id=""):
     raiz = srv.files().get(fileId=folder_id, fields="name", supportsAllDrives=True).execute()
     print(f"\n== {nombre}: descargando '{raiz['name']}' de Drive -> {destino}/")
     cuenta = {"archivos": 0, "errores": 0}
-    shutil.rmtree(destino, ignore_errors=True)       # siempre copia limpia (lo borrado en Drive se va)
+    # ya no se borra todo: solo se baja lo que cambió y al final se borra lo que ya no está en Drive
     descargar(srv, folder_id, destino, cuenta)
     print(f"  Listo: {cuenta['archivos']} archivos ({cuenta['errores']} con error)")
 
@@ -343,6 +409,8 @@ def main():
     except Exception as e:                          # noqa: BLE001
         print(f"\n[AVISO] Temporadas anteriores: {e}")
         temporadas = {}
+
+    limpiar_y_guardar([DESTINO] + ([DESTINO_FEMENIL] if femenil else []))
 
     lineas = ["# Generado por descargar_drive.py. No se sube al repo; se reescribe en cada corrida.\n"]
     for var, valor in varonil.items():

@@ -19,6 +19,9 @@ jobs:
     timeout-minutes: 30
     env:
       TZ: America/Mexico_City
+      # los radares se dibujan en paralelo (varios procesos): cada uno con un solo hilo de cálculo
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
     steps:
       # ref: main = lo ÚLTIMO de main al empezar (no el commit de cuando se pidió): si esta corrida esperó en la
       # fila a que terminara otra, parte de lo que esa otra ya publicó y no choca con ella al subir.
@@ -33,6 +36,16 @@ jobs:
 
       - name: Instalar dependencias
         run: pip install -r requirements.txt
+
+      # Lo que se bajó de Drive en la corrida anterior: así solo se baja lo que cambió (ver descargar_drive.py)
+      - name: Recuperar archivos de Drive de la vez pasada
+        uses: actions/cache@v4
+        with:
+          path: |
+            datos_drive
+            datos_drive_femenil
+          key: drive-${{ github.run_id }}
+          restore-keys: drive-
 
       - name: Bajar data_fichas de Google Drive (Varonil y Femenil)
         env:
@@ -78,7 +91,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A
-          # la fecha de "generado" y el ?v= cambian siempre: no cuentan como cambio
+          # la fecha de "generado" cambia siempre: no cuenta como cambio (el ?v= de las imágenes ya es estable)
           quitar='s/"generado":"[^"]*"//'
           igual() { [ "$(git show HEAD:"$1" 2>/dev/null | sed "$quitar")" = "$(sed "$quitar" "$1" 2>/dev/null)" ]; }
           sin_cambios=1

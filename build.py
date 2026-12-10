@@ -40,6 +40,7 @@ import pandas as pd
 from PIL import Image, ImageDraw, ImageOps
 
 import config as C
+from radares import leer_excel as _xlsx       # calamine: lee los Excel ≈8 veces más rápido
 
 # Rutas propias de cada compu (trabajo / casa): config_local.py NO se sube a GitHub.
 try:
@@ -241,11 +242,40 @@ def buscar(idx, *claves):
     return None
 
 
-_MTIME_CODIGO = max(os.path.getmtime(os.path.join(BASE, f)) for f in ("build.py", "config.py"))
+# Fotos, mapas y radares de Drive: se reconocen por su CONTENIDO (no por la fecha del archivo, que en GitHub
+# siempre parece nueva). Si la imagen de origen y los ajustes son iguales a la vez pasada, no se vuelve a procesar.
+_HUELLAS_IMG_RUTA = os.path.join(DOCS, "img", ".huellas_img.json")
+_HUELLAS_IMG = None
+
+
+def _huellas_img():
+    global _HUELLAS_IMG
+    if _HUELLAS_IMG is None:
+        try:
+            _HUELLAS_IMG = json.load(open(_HUELLAS_IMG_RUTA, encoding="utf-8"))
+        except (OSError, ValueError):
+            _HUELLAS_IMG = {}
+    return _HUELLAS_IMG
+
+
+def guardar_huellas_img():
+    if _HUELLAS_IMG is None:
+        return
+    vivas = {k: v for k, v in _HUELLAS_IMG.items() if os.path.exists(os.path.join(DOCS, k))}
+    os.makedirs(os.path.dirname(_HUELLAS_IMG_RUTA), exist_ok=True)
+    with open(_HUELLAS_IMG_RUTA, "w", encoding="utf-8") as f:
+        json.dump(vivas, f, indent=0, sort_keys=True)
 
 
 def al_dia(src, dst):
-    return os.path.exists(dst) and os.path.getmtime(dst) >= max(os.path.getmtime(src), _MTIME_CODIGO)
+    """True si dst ya se hizo con esta misma imagen y estos ajustes. Si no, lo anota (se va a procesar ahora)."""
+    import hashlib
+    ajustes = [cfg("FOTO_TAMANO"), cfg("FOTO_ALTO_JUGADOR", 0.86), cfg("MAPA_LADO_MAX"), cfg("RADAR_LADO_MAX"), "img-1"]
+    h = hashlib.sha1(open(src, "rb").read() + repr(ajustes).encode()).hexdigest()
+    clave = os.path.relpath(dst, DOCS).replace(os.sep, "/")
+    ok = os.path.exists(dst) and _huellas_img().get(clave) == h
+    _huellas_img()[clave] = h
+    return ok
 
 
 def _mascara_jugador(im):
@@ -347,11 +377,11 @@ def cargar_nombres():
     fuentes = []
     for path in leer_carpeta(cfg("CARPETA_NOMBRES", "datos/nombres"), (".xlsx", ".xlsm", ".xls", ".csv")):
         fuentes.append((path, {"csv": pd.read_csv(path, dtype=object)} if path.lower().endswith(".csv")
-                        else pd.read_excel(path, sheet_name=None, dtype=object)))
+                        else _xlsx(path, sheet_name=None, dtype=object)))
     lista = cfg("ARCHIVO_LISTA")
     if lista and os.path.isfile(ruta(lista)):
         try:
-            hojas = pd.read_excel(ruta(lista), sheet_name=None, dtype=object)
+            hojas = _xlsx(ruta(lista), sheet_name=None, dtype=object)
             fuentes.append((lista, {h: df for h, df in hojas.items() if "nombre" in slug(h) and "video" in slug(h)}))
         except Exception as e:                          # noqa: BLE001
             print(f"  [aviso] no pude leer la pestaña 'Nombres y video' de lista_fichas: {e}")
@@ -404,7 +434,7 @@ def cargar_extra():
     out = {}
     for path in leer_carpeta(cfg("CARPETA_EXTRA", "datos/extra"), (".xlsx", ".xlsm", ".xls", ".csv")):
         hojas = {"csv": pd.read_csv(path, dtype=object)} if path.lower().endswith(".csv") \
-            else pd.read_excel(path, sheet_name=None, dtype=object)
+            else _xlsx(path, sheet_name=None, dtype=object)
         for hoja, df in hojas.items():
             if df.shape[1] < 2:
                 continue
@@ -516,7 +546,7 @@ def posicion_de(stem):
 
 
 def leer_excel(path):
-    df = pd.read_excel(path, sheet_name=C.HOJA_EXCEL, header=C.FILA_ENCABEZADO)
+    df = _xlsx(path, sheet_name=C.HOJA_EXCEL, header=C.FILA_ENCABEZADO)
     cols, vistos = [], set()
     for c in df.columns:
         c = re.sub(r"\s+", " ", str(c)).strip()
@@ -588,7 +618,7 @@ def _id_y_equipo(texto):
 
 
 def cargar_lista(path, rep):
-    df = pd.read_excel(path, sheet_name=0, dtype=object)
+    df = _xlsx(path, sheet_name=0, dtype=object)
     cols = {}
     for c in df.columns:
         s = slug(c).replace("_", " ")
@@ -622,7 +652,7 @@ def cargar_eliminadas(path, rep):
     """Pestaña "Eliminadas" de lista_fichas (la llena el botón "Eliminar ficha" de la página).
     Devuelve {(jugador, posición): {equipos}} (slugs; equipo vacío = cualquiera). Solo afecta a las fichas de los Excel."""
     try:
-        hojas = pd.read_excel(path, sheet_name=None, dtype=object)
+        hojas = _xlsx(path, sheet_name=None, dtype=object)
     except Exception as e:                                  # noqa: BLE001
         rep["lista"].append(f"no pude leer la pestaña Eliminadas ({e})")
         return {}
@@ -843,9 +873,113 @@ def cargar_modulo_radares(rep):
 
 
 # ============================================================================= main
+# ============================================================================= ¿cambió algo desde la última vez?
+MARCA_ENTRADAS = os.path.join(DOCS, "data", ".huella_entradas")
+
+
+def huella_entradas():
+    """Huella de TODO lo que usa esta sección: código, configuración, base(s) de datos, lista de fichas
+    (en temporadas anteriores, solo sus renglones) y las carpetas de Drive (fotos, mapas, radares, nombres…).
+    Si es igual a la de la última vez, la sección ya está al día y no se rehace."""
+    import hashlib
+    from collections import defaultdict
+    h = hashlib.sha1()
+
+    def archivo(p):
+        p = ruta(p) if p else None
+        if not (p and os.path.isfile(p)):
+            h.update(b"-")
+            return
+        if p.lower().endswith((".xlsx", ".xlsm", ".xls")):
+            # Google Sheets exportado: los bytes cambian en cada descarga aunque el contenido sea igual
+            for n, df in _xlsx(p, sheet_name=None, dtype=object).items():
+                h.update(n.encode())
+                h.update(df.to_csv(index=False).encode())
+        else:
+            h.update(open(p, "rb").read())
+
+    def carpeta(d):
+        d = ruta(d) if d else None
+        if not (d and os.path.isdir(d)):
+            return
+        for raiz, _, archivos in sorted(os.walk(d)):
+            for a in sorted(archivos):
+                h.update(os.path.relpath(os.path.join(raiz, a), d).encode())
+                archivo(os.path.join(raiz, a))
+
+    for f in ("build.py", "radares.py", "config.py", "paises.py", "docs/index.html", "docs/informe.js"):
+        h.update(f.encode())
+        archivo(os.path.join(BASE, f))
+    for d in ("herramientas", "docs/assets"):
+        carpeta(os.path.join(BASE, d))
+    def canon(v):                          # repr estable: los set/dict cambian de orden entre corridas
+        if isinstance(v, (set, frozenset)):
+            return sorted((canon(x) for x in v), key=repr)
+        if isinstance(v, dict):
+            return sorted(((repr(k), canon(x)) for k, x in v.items()), key=repr)
+        if isinstance(v, (list, tuple)):
+            return [canon(x) for x in v]
+        return repr(v)
+    h.update(repr(sorted((k, canon(getattr(C, k))) for k in dir(C) if k.isupper())).encode())
+    h.update(repr([sys.argv[1:], TEMPORADA, MODO_FEMENIL, MODO_PUMAS, MODO_WEB]).encode())
+    for b in (cfg("ARCHIVO_BASE"), BASE_ACTUAL if MODO_TEMPORADA else None):
+        if b and os.path.isfile(ruta(b)):
+            h.update(hashlib.sha1(open(ruta(b), "rb").read()).digest())   # la base es un .xlsx real: basta con sus bytes
+    lista = cfg("ARCHIVO_LISTA")
+    if lista and os.path.isfile(ruta(lista)) and not MODO_PUMAS:
+        if MODO_TEMPORADA:                     # solo los renglones de esta temporada (y sus eliminadas)
+            r = defaultdict(list)
+            h.update(repr([f for f in cargar_lista(ruta(lista), r)
+                           if temporada_de(f.get("temporada")) == TEMPORADA]).encode())
+            h.update(repr(sorted((k, sorted(v)) for k, v in cargar_eliminadas(ruta(lista), r).items())).encode())
+        else:
+            archivo(lista)
+    for var in ("CARPETA_EXCEL", "CARPETA_FOTOS", "CARPETA_MAPAS", "CARPETA_RADARES", "CARPETA_NOMBRES", "CARPETA_EXTRA"):
+        carpeta(cfg(var))
+    if MODO_PUMAS:
+        carpeta(cfg("PUMAS_FOTOS", "pumas_fotos"))
+        carpeta(cfg("PUMAS_MAPAS", "pumas_mapas"))
+    return h.hexdigest()
+
+
+def sin_cambios():
+    """True si esta sección ya está al día (y deja lista la huella para guardarla al terminar)."""
+    global _HUELLA
+    if "--forzar" in sys.argv:
+        _HUELLA = None
+        return False
+    try:
+        _HUELLA = huella_entradas()
+    except Exception as e:                                  # noqa: BLE001  (si algo falla, se rehace todo)
+        print(f"  [aviso] no pude revisar si hubo cambios ({e}); se rehace todo")
+        _HUELLA = None
+        return False
+    try:
+        previa = open(MARCA_ENTRADAS, encoding="utf-8").read().strip()
+    except OSError:
+        previa = ""
+    if previa == _HUELLA and os.path.isfile(OUT_DATA):
+        print(f"Sin cambios desde la última vez en {os.path.relpath(DOCS, BASE)}/ (datos, lista, fotos, mapas, radares, "
+              "código): se deja igual. Para rehacerla de todos modos: --forzar")
+        return True
+    return False
+
+
+def guardar_marca():
+    if _HUELLA:
+        os.makedirs(os.path.dirname(MARCA_ENTRADAS), exist_ok=True)
+        with open(MARCA_ENTRADAS, "w", encoding="utf-8") as f:
+            f.write(_HUELLA + "\n")
+
+
+_HUELLA = None
+
+
 def main():
     for d in list(OUT_IMG.values()) + [os.path.dirname(OUT_DATA)]:
         os.makedirs(d, exist_ok=True)
+    if sin_cambios():
+        return
     rep = {k: [] for k in ("lista", "pumas", "sin_posicion", "sin_nombre", "sin_foto", "sin_mapa", "sin_radar", "radar_extra",
                            "radar_ignorado", "paises", "columnas", "repetidos", "extra_sin_jugador", "eliminadas")}
 
@@ -854,7 +988,9 @@ def main():
     base = mod_radares = None
     grupos = []                                # [(posición, DataFrame, etiqueta del origen)]
     if MODO_PUMAS:
-        return main_pumas(rep, arch_base)
+        main_pumas(rep, arch_base)
+        guardar_marca()
+        return
     if arch_lista and os.path.isfile(ruta(arch_lista)):
         if not (arch_base and os.path.isfile(ruta(arch_base))):
             print(f"[ERROR] Hay lista de fichas pero no encuentro la base de datos ARCHIVO_BASE = {arch_base}")
@@ -915,6 +1051,7 @@ def main():
         copiar_pagina_femenil()
     if MODO_TEMPORADA:
         copiar_pagina_temporada()
+    guardar_marca()
 
 
 SUF_ACTUAL = f" {TEMPORADA_ACTUAL}"      # hojas de la temporada actual dentro de la base de una temporada anterior
@@ -1142,6 +1279,7 @@ def armar(rep, modo, grupos, base, mod_radares):
           f"Nombres completos: {len(nombres)}")
 
     usados = set()
+    pendientes = []                                  # radares por dibujar (se hacen todos juntos, en paralelo)
     orden_pos = [p for _, p in cfg("POSICIONES", [])]
     posiciones = {}
 
@@ -1213,8 +1351,9 @@ def armar(rep, modo, grupos, base, mod_radares):
             if ficha and mod_radares:                       # modo lista: radares automáticos
                 ficha = dict(ficha, clave_extra=[cfg("RADAR_LADO_MAX"), cfg("MAX_RADARES", 4)])
                 try:
+                    n0 = len(pendientes)
                     hechos, avisos = mod_radares.generar(base, ficha, OUT_IMG["radares"], f"{jid}_{slug(posicion)}", cache,
-                                                         procesar=lambda r: recortar_radar(r, r))
+                                                         pendientes=pendientes)
                 except Exception as e:                      # un radar malo no tumba todo
                     hechos, avisos = [], [f"error al generar: {e}"]
                 for a in avisos:
@@ -1224,6 +1363,8 @@ def armar(rep, modo, grupos, base, mod_radares):
                     dst = f"img/radares/{os.path.basename(r)}"
                     usados.add(dst)
                     radares.append(dst)
+                if len(pendientes) > n0:                   # se dibuja después, en paralelo (ver abajo)
+                    pendientes[-1].update(lista_ficha=radares, etiqueta=f"[{posicion}] {nom_x}")
             rr = {} if radares or radares_msg else buscar_radares(idx_radares, posicion, *claves)
             for f in rr.get("ignorados", []):
                 rep["radar_ignorado"].append(f"{nom_x}: {f}")
@@ -1314,6 +1455,19 @@ def armar(rep, modo, grupos, base, mod_radares):
             p["jugadores"].sort(key=lambda j: slug(j["nombre"]))
             p["jugadores"].sort(key=lambda j: j.get("agregado") or "", reverse=True)
 
+    # radares nuevos o que cambiaron: todos juntos, varios a la vez
+    if pendientes:
+        import time
+        t0 = time.time()
+        fallos = mod_radares.dibujar_pendientes(pendientes, cache, procesar=lambda r: recortar_radar(r, r))
+        for job, err in fallos:
+            rep["sin_radar"].append(f"{job['etiqueta']}: error al generar: {err}")
+            for _, r in job["rutas"]:
+                dst = f"img/radares/{os.path.basename(r)}"
+                if dst in job["lista_ficha"]:
+                    job["lista_ficha"].remove(dst)
+        print(f"  Radares listos en {time.time() - t0:.0f} s ({len(pendientes) - len(fallos)} ok, {len(fallos)} con error)")
+
     # caché de radares: solo lo que sigue en uso
     vivos = {os.path.basename(u).rsplit("_", 1)[0] for u in usados if u.startswith("img/radares/")}
     with open(cache_path, "w", encoding="utf-8") as f:
@@ -1325,11 +1479,20 @@ def armar(rep, modo, grupos, base, mod_radares):
             if not f.startswith(".") and os.path.isfile(os.path.join(d, f)) and f"img/{sub}/{f}" not in usados:
                 os.remove(os.path.join(d, f))
 
-    # ?v=<fecha del archivo> en cada imagen: si un radar/foto/mapa cambia, el navegador baja el nuevo
-    # (sin esto podía seguir mostrando el viejo que tenía guardado)
+    guardar_huellas_img()
+
+    # ?v=<huella del contenido> en cada imagen: si un radar/foto/mapa cambia, el navegador baja el nuevo.
+    # Es del contenido (no de la fecha): si la imagen no cambió, el enlace tampoco y no hay nada que publicar.
+    import hashlib
+    _vh = {}
+
     def _v(u):
         p = os.path.join(DOCS, u) if u else None
-        return f"{u}?v={int(os.path.getmtime(p))}" if p and os.path.isfile(p) else u
+        if not (p and os.path.isfile(p)):
+            return u
+        if p not in _vh:
+            _vh[p] = hashlib.sha1(open(p, "rb").read()).hexdigest()[:10]
+        return f"{u}?v={_vh[p]}"
     for p_ in lista:
         for j in p_["jugadores"]:
             j["foto"], j["mapa"] = _v(j.get("foto")), _v(j.get("mapa"))

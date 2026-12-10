@@ -26,6 +26,15 @@ import unicodedata
 import numpy as np
 import pandas as pd
 
+
+def leer_excel(ruta, **kw):
+    """pd.read_excel con calamine (≈8 veces más rápido que openpyxl, mismo resultado).
+    Si calamine no está instalado, usa el lector de siempre."""
+    try:
+        return pd.read_excel(ruta, engine="calamine", **kw)
+    except ImportError:
+        return pd.read_excel(ruta, **kw)
+
 # Las librerías de dibujo se cargan solo si se van a dibujar radares (leer la base no las necesita).
 plt = PyPizza = fig_text = FONT_NORMAL = FONT_BOLD = FONT_ITALIC = None
 
@@ -349,7 +358,7 @@ class Base:
     """Data Wyscout 26-27.xlsx: una hoja por liga."""
 
     def __init__(self, ruta):
-        crudo = pd.read_excel(ruta, sheet_name=None)
+        crudo = leer_excel(ruta, sheet_name=None)
         self.hojas = {}
         for nombre, df in crudo.items():
             df = limpiar_hoja(df)
@@ -664,10 +673,11 @@ def radar_comparativo(base, fila1, liga1, fila2, liga2, pos_radar, ruta):
 
 
 # ============================================================================= orquestación con caché
-def generar(base, ficha, carpeta, prefijo, cache, procesar=None):
+def generar(base, ficha, carpeta, prefijo, cache, procesar=None, pendientes=None):
     """ficha: dict con id, liga, posicion, liga_ref, equipo_pumas y comparar: lista de
     {"id", "equipo" (opcional), "liga" (opcional; vacía = liga de referencia)} o de textos (= jugador de la liga de referencia).
-    Devuelve ([(tipo, ruta)], [avisos]). `procesar(ruta)` se aplica a cada PNG nuevo (recorte, tamaño)."""
+    Devuelve ([(tipo, ruta)], [avisos]). `procesar(ruta)` se aplica a cada PNG nuevo (recorte, tamaño).
+    Con `pendientes` (una lista), no dibuja: agrega el trabajo ahí y luego dibujar_pendientes() los hace en paralelo."""
     avisos = []
     pos_radar = posicion_radar(ficha["posicion"])
     if not pos_radar:
@@ -711,9 +721,57 @@ def generar(base, ficha, carpeta, prefijo, cache, procesar=None):
     rutas = [(t, os.path.join(carpeta, f"{prefijo}_{t}.png")) for t, _ in salidas]
     if cache.get(prefijo) == clave and all(os.path.exists(r) for _, r in rutas):
         return rutas, avisos                                 # nada cambió: se reutilizan
+    if pendientes is not None:
+        os.makedirs(carpeta, exist_ok=True)
+        pendientes.append({"prefijo": prefijo, "clave": clave, "salidas": salidas, "rutas": rutas})
+        return rutas, avisos
     for (tipo, fn), (_, ruta) in zip(salidas, rutas):
         fn(ruta)
         if procesar:
             procesar(ruta)
     cache[prefijo] = clave
     return rutas, avisos
+
+
+# ============================================================================= dibujar en paralelo
+_TRABAJOS = []
+
+
+def _dibujar(i):
+    job = _TRABAJOS[i]
+    try:
+        for (_, fn), (_, ruta) in zip(job["salidas"], job["rutas"]):
+            fn(ruta)
+            if job.get("procesar"):
+                job["procesar"](ruta)
+        return i, None
+    except Exception as e:                                   # noqa: BLE001
+        return i, f"{type(e).__name__}: {e}"
+
+
+def dibujar_pendientes(pendientes, cache, procesar=None, procesos=None):
+    """Dibuja los radares que hacen falta, varios a la vez (en GitHub hay 4 núcleos). En Windows, uno por uno.
+    Devuelve [(trabajo, error)] de los que fallaron; a los que salieron bien les guarda su huella en `cache`."""
+    global _TRABAJOS
+    import multiprocessing as mp
+    if not pendientes:
+        return []
+    for j in pendientes:
+        j["procesar"] = procesar
+    _TRABAJOS = pendientes
+    n = procesos or min(len(pendientes), os.cpu_count() or 1, int(os.environ.get("RADARES_PROCESOS", "8")))
+    paralelo = n > 1 and "fork" in mp.get_all_start_methods()
+    print(f"  Dibujando radares de {len(pendientes)} ficha(s)" + (f" en {n} procesos…" if paralelo else "…"), flush=True)
+    if paralelo:
+        with mp.get_context("fork").Pool(n) as pool:
+            resultados = pool.map(_dibujar, range(len(pendientes)), chunksize=1)
+    else:
+        resultados = [_dibujar(i) for i in range(len(pendientes))]
+    fallos = []
+    for i, err in resultados:
+        if err:
+            fallos.append((pendientes[i], err))
+        else:
+            cache[pendientes[i]["prefijo"]] = pendientes[i]["clave"]
+    _TRABAJOS = []
+    return fallos
