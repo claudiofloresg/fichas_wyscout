@@ -68,10 +68,10 @@ CREDITO = 'Elaborado por Inteligencia Deportiva "Pumas"'
 FACTOR_LIGA = {
     "u21": 0.5,                      # no está en Opta: va primero para que no tome el de Liga MX
     "expansion": 0.7, "CSL - China": 0.8,
-    "Liga BetPlay - Colombia": 0.8, "Liga Pro - Ecuador": 0.8, "Super League - Suiza": 0.9,
+    "Liga BetPlay - Colombia": 0.8, "Liga Pro - Ecuador": 0.6, "Super League - Suiza": 0.9,
     "Segunda División - España": 0.9, "Chance Liga - Chequia": 0.9, "SSL - Grecia": 0.9,
     "Primera División - Chile": 0.8, "División Profesional - Paraguay": 0.8, "NB I - Hungría": 0.9,
-    "Primera División - Uruguay": 0.8, "Primera División - Peru": 0.8, "Serie B - Italia": 0.9,
+    "Primera División - Uruguay": 0.8, "Primera División - Peru": 0.6, "Serie B - Italia": 0.9,
     "Pro league - Arabia Saudi": 0.9, "Premiership - Escocia": 0.9, "Ligue 2 - France": 0.9,
     "Ligat haAl - Israel": 0.9, "Premyer Liqa - Azerbaiyán": 0.9, "First League - Bulgaria": 0.9,
     "Serie B - Brasil": 0.9, "J1 League - Japón":0.9, "Segunda Liga - Portugal":0.8,
@@ -525,14 +525,6 @@ def _equipo(fila):
             return str(v).strip()
     return ""
 
-
-def _nota_ajuste(*ligas):
-    if len({factor_liga(l) for l in ligas}) <= 1:      # mismo factor en ambas (p. ej. U21 vs U21): no cambia nada
-        return None
-    partes = [f"{l} ×{factor_liga(l):g}" for l in dict.fromkeys(ligas) if factor_liga(l) != 1]
-    return ("Ajuste por nivel de liga (métricas por 90): " + ", ".join(partes)) if partes else None
-
-
 # ============================================================================= dibujo (idéntico al notebook)
 def _colores_por_tercios(n):
     base = ["#1A78CF", "#FF9300", "#D70232"]
@@ -634,8 +626,6 @@ def radar_vs_referencia(base, fila, liga, liga_ref, pos_radar, ruta):
         p = 50 if len(dist) == 0 or np.isnan(v) else (dist < v).mean() * 100
         valores.append(int(round(p, 0)))
     nota = f"Muestra de referencia: >{MIN_MINUTOS_TOTALES} min totales y >{MIN_MINUTOS_PROMEDIO} min/partido"
-    if _nota_ajuste(liga, liga_ref):
-        nota = _nota_ajuste(liga, liga_ref) + "\n" + nota
     fig = _pizza_comparativa(nombres, valores, [50] * len(metricas),
                              f"<{fila['Player']}> vs <Promedio {_lbl(liga_ref)}>",
                              f"{_lbl(liga)} vs Distribución {_lbl(liga_ref)} | {pos_radar}", nota=nota)
@@ -668,7 +658,6 @@ def radar_comparativo(base, fila1, liga1, fila2, liga2, pos_radar, ruta):
     fig = _pizza_comparativa(nombres, escala(fila1), escala(fila2),
                              f"<{fila1['Player']}> vs <{fila2['Player']}>",
                              f"{_lbl(liga1)} vs {_lbl(liga2)} | {pos_radar}",
-                             nota="\n".join(x for x in (n1, n2, _nota_ajuste(liga1, liga2)) if x) or None)
     _guardar(fig, ruta)
 
 
