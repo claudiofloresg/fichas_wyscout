@@ -628,7 +628,7 @@ def radar_vs_referencia(base, fila, liga, liga_ref, pos_radar, ruta):
     nota = f"Muestra de referencia: >{MIN_MINUTOS_TOTALES} min totales y >{MIN_MINUTOS_PROMEDIO} min/partido"
     fig = _pizza_comparativa(nombres, valores, [50] * len(metricas),
                              f"<{fila['Player']}> vs <Promedio {_lbl(liga_ref)}>",
-                             f"{_lbl(liga)} vs Distribución {_lbl(liga_ref)} | {pos_radar}", nota=nota)
+                             f"{_lbl(liga)} vs Distribución {_lbl(liga_ref)} | {pos_radar}")
     _guardar(fig, ruta)
 
 
@@ -657,7 +657,7 @@ def radar_comparativo(base, fila1, liga1, fila2, liga2, pos_radar, ruta):
 
     fig = _pizza_comparativa(nombres, escala(fila1), escala(fila2),
                              f"<{fila1['Player']}> vs <{fila2['Player']}>",
-                             f"{_lbl(liga1)} vs {_lbl(liga2)} | {pos_radar}",
+                             f"{_lbl(liga1)} vs {_lbl(liga2)} | {pos_radar}")
     _guardar(fig, ruta)
 
 
