@@ -406,6 +406,14 @@ def cargar_nombres():
     return out, videos
 
 
+# Letras sin acento "quitable" (Unicode no las descompone): se escriben como se suelen transliterar
+_TRANSLIT = str.maketrans({"Đ": "Dj", "đ": "dj", "Ł": "L", "ł": "l", "Ħ": "H", "ħ": "h", "ı": "i", "Ŧ": "T", "ŧ": "t"})
+
+
+def _translit(texto):
+    return str(texto).translate(_TRANSLIT)
+
+
 def nombre_portada(nom_excel, completo):
     """Nombre corto para la portada: primer nombre + apellido como lo escribe Wyscout.
       'A. Bertaccini'  + 'Adriano Bertaccini'                    -> 'Adriano Bertaccini'
@@ -419,8 +427,9 @@ def nombre_portada(nom_excel, completo):
     toks = completo.split()
     ap = apellido.split()
     # el apellido como viene en el nombre completo (con acentos), si se encuentra
+    s = lambda x: slug(_translit(x))           # "Đurđević" = "Djurdjevic"
     for i in range(1, len(toks) - len(ap) + 1):
-        if [slug(t) for t in toks[i:i + len(ap)]] == [slug(t) for t in ap]:
+        if [s(t) for t in toks[i:i + len(ap)]] == [s(t) for t in ap]:
             apellido = " ".join(toks[i:i + len(ap)])
             break
     return f"{toks[0]} {apellido}"
