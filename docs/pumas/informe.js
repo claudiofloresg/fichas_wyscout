@@ -93,6 +93,8 @@ const Informe = (() => {
 
   // ------------------------------------------------------------------ texto seguro (WinAnsi)
   const okChar = new Map();
+  // letras que no se descomponen en letra + acento: se transliteran (Đurđević -> Djurdjevic)
+  const TRANSLIT = { 'Đ': 'Dj', 'đ': 'dj', 'Ł': 'L', 'ł': 'l', 'Ħ': 'H', 'ħ': 'h', 'ı': 'i', 'Ŧ': 'T', 'ŧ': 't' };
   function limpio(font, s) {
     s = String(s ?? '');
     let out = '';
@@ -100,7 +102,7 @@ const Informe = (() => {
       if (!okChar.has(ch)) {
         try { font.widthOfTextAtSize(ch, 10); okChar.set(ch, ch); }
         catch (e) {
-          const base = ch.normalize('NFD').replace(/[̀-ͯ]/g, '');
+          const base = TRANSLIT[ch] || ch.normalize('NFD').replace(/[̀-ͯ]/g, '');
           let ok = '';
           try { font.widthOfTextAtSize(base, 10); ok = base; } catch (e2) { ok = ''; }
           okChar.set(ch, ok);
