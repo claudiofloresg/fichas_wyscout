@@ -208,3 +208,8 @@ RADAR_LADO_MAX = 1100           # px (los radares se guardan en PNG con fondo tr
 RADAR_PROMEDIO = "promedio"
 RADAR_JUGADOR = "jugador"
 MAX_RADARES = 4
+
+# Factor de liga de Femenil (la referencia es Liga MX Femenil = 1.0)
+FEMENIL_FACTOR_LIGA = {
+    "NCAA D1 - SEC": 0.7,      # nombre exacto de la hoja de Femenil
+}
