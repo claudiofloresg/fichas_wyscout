@@ -211,5 +211,5 @@ MAX_RADARES = 4
 
 # Factor de liga de Femenil (la referencia es Liga MX Femenil = 1.0)
 FEMENIL_FACTOR_LIGA = {
-    "NCAA D1 - SEC": 0.7, "Victoria NPL - Australia": 0.8      # nombre exacto de la hoja de Femenil
+    "NCAA D1 - SEC": 0.7, "Victoria NPL - Australia": 0.7      # nombre exacto de la hoja de Femenil
 }
